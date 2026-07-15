@@ -2,121 +2,96 @@
 
 /**
  * @file RuntimeDatabase.hpp
- * @brief Центральная база данных Runtime.
+ * @brief Центральная Runtime Database проекта.
  *
- * Все сервисы проекта работают только через RuntimeDatabase.
+ * Все задачи FreeRTOS работают только через этот класс.
  */
 
 #include <Arduino.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 
+#include "runtime/MotorData.hpp"
+#include "runtime/SystemData.hpp"
+#include "runtime/SettingsData.hpp"
+#include "runtime/DiagnosticsData.hpp"
+#include "runtime/StatisticsData.hpp"
+#include "runtime/NetworkData.hpp"
+
+namespace Runtime
+{
+
 class RuntimeDatabase
 {
 public:
 
-    //==============================================================
-    // SYSTEM
-    //==============================================================
-
-    struct SystemData
-    {
-        bool initialized = false;
-        bool ethernetConnected = false;
-        bool modbusConnected = false;
-
-        uint32_t uptime = 0;
-        uint32_t heartbeat = 0;
-    };
-
-    //==============================================================
-    // MOTOR
-    //==============================================================
-
-    struct MotorData
-    {
-        bool enabled = false;
-
-        bool running = false;
-
-        float temperature = 0.0f;
-
-        uint16_t speedRPM = 0;
-
-        bool tempAlarm = false;
-
-        bool speedAlarm = false;
-    };
-
-    //==============================================================
-    // SETTINGS
-    //==============================================================
-
-    struct SettingsData
-    {
-        float maxTemperature = 80.0f;
-
-        uint16_t minSpeedRPM = 300;
-    };
-
-    //==============================================================
-    // DIAGNOSTICS
-    //==============================================================
-
-    struct DiagnosticsData
-    {
-        bool pt100Error = false;
-
-        bool speedSensorError = false;
-
-        bool rtcError = false;
-
-        bool ethernetError = false;
-
-        bool storageError = false;
-    };
-
-    //==============================================================
-    // STATISTICS
-    //==============================================================
-
-    struct StatisticsData
-    {
-        uint32_t motorStarts = 0;
-
-        uint32_t motorHours = 0;
-
-        uint32_t alarms = 0;
-
-        uint32_t faults = 0;
-    };
-
-public:
-
     RuntimeDatabase();
-
-    ~RuntimeDatabase();
 
     bool Initialize();
 
-    void Lock();
+    //--------------------------------------------------
+    // Motor
+    //--------------------------------------------------
 
-    void Unlock();
+    MotorData GetMotor();
 
-public:
+    void SetMotor(const MotorData& data);
 
-    SystemData system;
+    //--------------------------------------------------
+    // Settings
+    //--------------------------------------------------
 
-    MotorData motor;
+    SettingsData GetSettings();
 
-    SettingsData settings;
+    void SetSettings(const SettingsData& data);
 
-    DiagnosticsData diagnostics;
+    //--------------------------------------------------
+    // System
+    //--------------------------------------------------
 
-    StatisticsData statistics;
+    SystemData GetSystem();
+
+    void SetSystem(const SystemData& data);
+
+    //--------------------------------------------------
+    // Network
+    //--------------------------------------------------
+
+    NetworkData GetNetwork();
+
+    void SetNetwork(const NetworkData& data);
+
+    //--------------------------------------------------
+    // Diagnostics
+    //--------------------------------------------------
+
+    DiagnosticsData GetDiagnostics();
+
+    void SetDiagnostics(const DiagnosticsData& data);
+
+    //--------------------------------------------------
+    // Statistics
+    //--------------------------------------------------
+
+    StatisticsData GetStatistics();
+
+    void SetStatistics(const StatisticsData& data);
 
 private:
 
-    SemaphoreHandle_t mutex_;
+    SemaphoreHandle_t m_mutex;
 
+    MotorData m_motor;
+
+    SettingsData m_settings;
+
+    SystemData m_system;
+
+    NetworkData m_network;
+
+    DiagnosticsData m_diagnostics;
+
+    StatisticsData m_statistics;
 };
+
+} // namespace Runtime
