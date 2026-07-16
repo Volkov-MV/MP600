@@ -1,83 +1,103 @@
 #pragma once
 
 /**
+ * ============================================================================
  * @file Settings.hpp
- * @brief Хранение пользовательских настроек в NVS.
+ * @brief Хранение уставок и статистики в NVS (энергонезависимая память).
  *
  * Возможности:
- *  - загрузка настроек из Flash (NVS)
- *  - проверка CRC16
- *  - автоматическое восстановление заводских настроек
- *  - отложенная запись (Flash Protection)
+ *  - загрузка при старте, восстановление заводских значений при повреждении;
+ *  - контроль целостности CRC16 (структуры упакованы — без байтов выравнивания);
+ *  - отложенная запись уставок (защита флеш-памяти от износа);
+ *  - периодическое сохранение статистики (моточасы, счётчики).
+ * ============================================================================
  */
 
-#include <Arduino.h>
 #include <Preferences.h>
+#include <cstdint>
 
-class RuntimeDatabase;
-class Logger;
+#include "runtime/RuntimeDatabase.hpp"
+#include "services/Logger.hpp"
 
 class Settings
 {
 public:
 
-    static constexpr uint16_t SETTINGS_VERSION = 1;
+    Settings(Runtime::RuntimeDatabase& runtime, Logger& logger);
 
-    struct Data
-    {
-        uint16_t version = SETTINGS_VERSION;
+    Settings(const Settings&) = delete;
+    Settings& operator=(const Settings&) = delete;
 
-        float maxTemperature = 80.0f;
-
-        uint16_t minSpeedRPM = 300;
-
-        uint16_t crc = 0;
-    };
-
-public:
-
-    Settings(RuntimeDatabase& runtime,
-             Logger& logger);
-
+    /**
+     * @brief Загрузка уставок и статистики, инкремент счётчика включений.
+     * @return false, если NVS недоступна или данные были повреждены
+     *         (в этом случае применены значения по умолчанию).
+     */
     bool Initialize();
 
-    bool Load();
-
-    bool Save();
-
-    bool RestoreDefaults();
-
+    /**
+     * @brief Периодическая отложенная запись. Вызывать из MonitorTask.
+     */
     void Process();
 
-    const Data& Get() const;
-
-    void SetMaxTemperature(float value);
-
-    void SetMinSpeedRPM(uint16_t value);
+    /// Немедленно сохранить всё (вызывается при аварийных событиях).
+    void Flush();
 
 private:
 
-    void MarkDirty();
+    // Упакованные структуры: CRC считается по реальным байтам полей,
+    // без непредсказуемых байтов выравнивания.
 
-    uint16_t CalculateCRC(const Data& data) const;
+    struct __attribute__((packed)) PersistedSettings
+    {
+        uint16_t version;
+        int16_t tempWarnX10;
+        int16_t tempTripX10;
+        uint16_t speedSetpointRpm;
+        uint16_t speedToleranceRpm;
+        uint16_t crc;
+    };
 
-private:
+    struct __attribute__((packed)) PersistedStats
+    {
+        uint16_t version;
+        uint32_t powerOnCount;
+        uint32_t motorStartCount;
+        uint32_t motorRunSeconds;
+        uint32_t alarmCount;
+        uint32_t emergencyStopCount;
+        uint16_t crc;
+    };
 
-    RuntimeDatabase& runtime_;
+    bool LoadSettings();
+    bool SaveSettings(const Runtime::SettingsData& data);
 
-    Logger& logger_;
+    bool LoadStatistics();
+    bool SaveStatistics(const Runtime::StatisticsData& data);
 
-    Preferences preferences_;
+    template <typename T>
+    bool ReadBlob(const char* key, T& out);
 
-    Data data_;
+    template <typename T>
+    bool WriteBlob(const char* key, T& blob);
 
-    bool dirty_;
+    static uint16_t Crc16(const uint8_t* data, size_t length);
 
-    uint32_t lastChangeTime_;
+    static constexpr uint16_t SETTINGS_VERSION = 2;
+    static constexpr uint16_t STATS_VERSION = 1;
 
-    static constexpr uint32_t SAVE_DELAY_MS = 5000;
+    static constexpr const char* NVS_NAMESPACE = "mp600";
+    static constexpr const char* KEY_SETTINGS = "settings";
+    static constexpr const char* KEY_STATS = "stats";
 
-    static constexpr const char* NVS_NAMESPACE = "motorcfg";
+    Runtime::RuntimeDatabase& m_runtime;
+    Logger& m_logger;
 
-    static constexpr const char* NVS_KEY = "settings";
+    Preferences m_preferences;
+
+    Runtime::SettingsData m_savedSettings;
+    Runtime::StatisticsData m_savedStats;
+
+    uint32_t m_settingsChangedMs = 0;
+    bool m_settingsDirty = false;
 };

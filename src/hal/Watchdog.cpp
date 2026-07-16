@@ -1,111 +1,90 @@
 #include "hal/Watchdog.hpp"
 
+#include <esp_idf_version.h>
 #include <esp_task_wdt.h>
 
 namespace HAL
 {
 
-//=============================================================================
-
-Watchdog::Watchdog() :
-    m_initialized(false)
+Core::Status Watchdog::Initialize(uint32_t timeoutSeconds)
 {
-}
-
-//=============================================================================
-
-Core::Result<void> Watchdog::Initialize(uint32_t timeoutSeconds)
-{
-    esp_task_wdt_config_t config =
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 0, 0)
+    const esp_task_wdt_config_t config =
     {
-        .timeout_ms = timeoutSeconds * 1000,
+        .timeout_ms = timeoutSeconds * 1000U,
         .idle_core_mask = 0,
         .trigger_panic = true
     };
 
     esp_err_t err = esp_task_wdt_init(&config);
 
-    if (err != ESP_OK && err != ESP_ERR_INVALID_STATE)
+    if (err == ESP_ERR_INVALID_STATE)
     {
-        return Core::Result<void>::Fail(
-            Core::ErrorCode::InitializationFailed);
+        err = esp_task_wdt_reconfigure(&config);
+    }
+#else
+    // IDF 4.x (Arduino core 2.x): повторный вызов перенастраивает таймер.
+    const esp_err_t err = esp_task_wdt_init(timeoutSeconds, true);
+#endif
+
+    if (err != ESP_OK)
+    {
+        return Core::Status::HardwareError;
     }
 
     m_initialized = true;
 
-    return Core::Result<void>::Ok();
+    return Core::Status::Ok;
 }
 
-//=============================================================================
-
-Core::Result<void> Watchdog::AddCurrentTask()
+Core::Status Watchdog::AddCurrentTask()
 {
     if (!m_initialized)
     {
-        return Core::Result<void>::Fail(
-            Core::ErrorCode::NotInitialized);
+        return Core::Status::NotInitialized;
     }
 
-    esp_err_t err = esp_task_wdt_add(nullptr);
-
-    if (err != ESP_OK)
+    if (esp_task_wdt_add(nullptr) != ESP_OK)
     {
-        return Core::Result<void>::Fail(
-            Core::ErrorCode::WatchdogError);
+        return Core::Status::HardwareError;
     }
 
-    return Core::Result<void>::Ok();
+    return Core::Status::Ok;
 }
 
-//=============================================================================
-
-Core::Result<void> Watchdog::Feed()
+Core::Status Watchdog::Feed()
 {
     if (!m_initialized)
     {
-        return Core::Result<void>::Fail(
-            Core::ErrorCode::NotInitialized);
+        return Core::Status::NotInitialized;
     }
 
-    esp_err_t err = esp_task_wdt_reset();
-
-    if (err != ESP_OK)
+    if (esp_task_wdt_reset() != ESP_OK)
     {
-        return Core::Result<void>::Fail(
-            Core::ErrorCode::WatchdogError);
+        return Core::Status::HardwareError;
     }
 
-    return Core::Result<void>::Ok();
+    return Core::Status::Ok;
 }
 
-//=============================================================================
-
-Core::Result<void> Watchdog::RemoveCurrentTask()
+Core::Status Watchdog::RemoveCurrentTask()
 {
     if (!m_initialized)
     {
-        return Core::Result<void>::Fail(
-            Core::ErrorCode::NotInitialized);
+        return Core::Status::NotInitialized;
     }
 
-    esp_err_t err = esp_task_wdt_delete(nullptr);
-
-    if (err != ESP_OK)
+    if (esp_task_wdt_delete(nullptr) != ESP_OK)
     {
-        return Core::Result<void>::Fail(
-            Core::ErrorCode::WatchdogError);
+        return Core::Status::HardwareError;
     }
 
-    return Core::Result<void>::Ok();
+    return Core::Status::Ok;
 }
-
-//=============================================================================
 
 bool Watchdog::IsInitialized() const
 {
     return m_initialized;
 }
-
-//=============================================================================
 
 } // namespace HAL

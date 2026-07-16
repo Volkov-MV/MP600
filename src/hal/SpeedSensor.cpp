@@ -1,115 +1,109 @@
 #include "hal/SpeedSensor.hpp"
 
-#include <Arduino.h>
-
-#include "config/Board.hpp"
-
 namespace HAL
 {
 
-//=============================================================================
+portMUX_TYPE SpeedSensor::s_mux = portMUX_INITIALIZER_UNLOCKED;
+volatile uint32_t SpeedSensor::s_lastPulseUs = 0;
+volatile uint32_t SpeedSensor::s_periodUs = 0;
+volatile uint32_t SpeedSensor::s_pulseCount = 0;
+uint32_t SpeedSensor::s_minIntervalUs = 0;
 
-volatile uint32_t SpeedSensor::m_pulseCounter = 0;
-
-//=============================================================================
-
-SpeedSensor::SpeedSensor() :
-    m_lastCounter(0),
-    m_lastUpdate(0),
-    m_rpm(0.0f)
+Core::Status SpeedSensor::Initialize(uint8_t pin,
+                                     uint16_t pulsesPerRevolution,
+                                     uint32_t minPulseIntervalUs,
+                                     uint32_t noSignalTimeoutMs)
 {
+    if (pulsesPerRevolution == 0U)
+    {
+        return Core::Status::InvalidArgument;
+    }
+
+    m_pulsesPerRevolution = pulsesPerRevolution;
+    m_noSignalTimeoutUs = noSignalTimeoutMs * 1000U;
+
+    // GPIO 34..39 не имеют внутренних подтяжек: INPUT, подтяжка внешняя.
+    pinMode(pin, INPUT);
+
+    portENTER_CRITICAL(&s_mux);
+    s_minIntervalUs = minPulseIntervalUs;
+    s_lastPulseUs = micros();
+    s_periodUs = 0;
+    s_pulseCount = 0;
+    portEXIT_CRITICAL(&s_mux);
+
+    attachInterrupt(digitalPinToInterrupt(pin), InterruptHandler, RISING);
+
+    m_rpm = 0.0F;
+    m_hasSignal = false;
+    m_initialized = true;
+
+    return Core::Status::Ok;
 }
-
-//=============================================================================
-
-Core::Result<void> SpeedSensor::Initialize()
-{
-    pinMode(Board::GPIO::SpeedSensor, INPUT_PULLUP);
-
-    noInterrupts();
-    m_pulseCounter = 0;
-    interrupts();
-
-    attachInterrupt(
-        digitalPinToInterrupt(Board::GPIO::SpeedSensor),
-        InterruptHandler,
-        RISING);
-
-    m_lastCounter = 0;
-    m_lastUpdate = millis();
-    m_rpm = 0.0f;
-
-    return Core::Result<void>::Ok();
-}
-
-//=============================================================================
-
-void SpeedSensor::Reset()
-{
-    noInterrupts();
-    m_pulseCounter = 0;
-    interrupts();
-
-    m_lastCounter = 0;
-    m_lastUpdate = millis();
-    m_rpm = 0.0f;
-}
-
-//=============================================================================
 
 void SpeedSensor::Update()
 {
-    const uint32_t now = millis();
-
-    const uint32_t elapsed = now - m_lastUpdate;
-
-    if (elapsed == 0U)
+    if (!m_initialized)
     {
         return;
     }
 
-    noInterrupts();
-    const uint32_t counter = m_pulseCounter;
-    interrupts();
+    portENTER_CRITICAL(&s_mux);
+    const uint32_t periodUs = s_periodUs;
+    const uint32_t lastPulseUs = s_lastPulseUs;
+    const uint32_t pulseCount = s_pulseCount;
+    portEXIT_CRITICAL(&s_mux);
 
-    const uint32_t pulses = counter - m_lastCounter;
+    const uint32_t sincePulseUs = micros() - lastPulseUs;
 
-    m_lastCounter = counter;
-    m_lastUpdate = now;
+    // Нужно минимум два импульса, чтобы период был осмысленным.
+    if (pulseCount < 2U || periodUs == 0U || sincePulseUs > m_noSignalTimeoutUs)
+    {
+        m_rpm = 0.0F;
+        m_hasSignal = false;
+        return;
+    }
 
-    m_rpm =
-        (60000.0f * static_cast<float>(pulses)) /
-        (static_cast<float>(elapsed) *
-         Board::Speed::PulsesPerRevolution);
+    m_rpm = 60000000.0F /
+            (static_cast<float>(periodUs) * static_cast<float>(m_pulsesPerRevolution));
+    m_hasSignal = true;
 }
 
-//=============================================================================
-
-float SpeedSensor::GetRPM() const
+float SpeedSensor::GetRpm() const
 {
     return m_rpm;
 }
 
-//=============================================================================
+bool SpeedSensor::HasSignal() const
+{
+    return m_hasSignal;
+}
 
 uint32_t SpeedSensor::GetPulseCount() const
 {
-    uint32_t counter;
+    portENTER_CRITICAL(&s_mux);
+    const uint32_t count = s_pulseCount;
+    portEXIT_CRITICAL(&s_mux);
 
-    noInterrupts();
-    counter = m_pulseCounter;
-    interrupts();
-
-    return counter;
+    return count;
 }
-
-//=============================================================================
 
 void IRAM_ATTR SpeedSensor::InterruptHandler()
 {
-    ++m_pulseCounter;
-}
+    const uint32_t now = micros();
 
-//=============================================================================
+    portENTER_CRITICAL_ISR(&s_mux);
+
+    const uint32_t interval = now - s_lastPulseUs;
+
+    if (interval >= s_minIntervalUs)
+    {
+        s_periodUs = interval;
+        s_lastPulseUs = now;
+        ++s_pulseCount;
+    }
+
+    portEXIT_CRITICAL_ISR(&s_mux);
+}
 
 } // namespace HAL

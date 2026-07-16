@@ -2,85 +2,89 @@
 
 #include <SPI.h>
 
-#include "config/Board.hpp"
-
 namespace HAL
 {
 
-//=============================================================================
+namespace
+{
 
-PT100::PT100() :
-    m_sensor(Board::GPIO::Pt100CS),
-    m_fault(PT100Fault::None)
+max31865_numwires_t ToNumWires(uint8_t wires)
+{
+    switch (wires)
+    {
+        case 3:  return MAX31865_3WIRE;
+        case 4:  return MAX31865_4WIRE;
+        default: return MAX31865_2WIRE;
+    }
+}
+
+} // namespace
+
+PT100::PT100(uint8_t csPin) :
+    m_sensor(static_cast<int8_t>(csPin))
 {
 }
 
-//=============================================================================
-
-Core::Result<void> PT100::Initialize()
+Core::Status PT100::Initialize(uint8_t sckPin,
+                               uint8_t misoPin,
+                               uint8_t mosiPin,
+                               uint8_t wires,
+                               float rref,
+                               float rnominal)
 {
-    SPI.begin(
-        Board::SPI::SCK,
-        Board::SPI::MISO,
-        Board::SPI::MOSI,
-        Board::GPIO::Pt100CS);
+    m_rref = rref;
+    m_rnominal = rnominal;
 
-    bool initialized = m_sensor.begin(MAX31865_2WIRE);
+    SPI.begin(static_cast<int8_t>(sckPin),
+              static_cast<int8_t>(misoPin),
+              static_cast<int8_t>(mosiPin));
 
-    if (!initialized)
+    if (!m_sensor.begin(ToNumWires(wires)))
     {
-        return Core::Result<void>::Fail(
-            Core::ErrorCode::InitializationFailed);
+        m_fault = PT100Fault::OverUnderVoltage;
+        return Core::Status::HardwareError;
     }
 
     m_sensor.clearFault();
-
     m_fault = PT100Fault::None;
+    m_initialized = true;
 
-    return Core::Result<void>::Ok();
+    return Core::Status::Ok;
 }
 
-//=============================================================================
-
-Core::Result<float> PT100::ReadTemperature()
+Core::Status PT100::ReadTemperature(float& outTemperatureC)
 {
-    m_fault = PT100Fault::None;
+    if (!m_initialized)
+    {
+        return Core::Status::NotInitialized;
+    }
 
-    const float temperature =
-        m_sensor.temperature(
-            Board::PT100::Rnominal,
-            Board::PT100::Rref);
+    const float temperature = m_sensor.temperature(m_rnominal, m_rref);
 
     const uint8_t rawFault = m_sensor.readFault();
 
-    if (rawFault != 0)
+    if (rawFault != 0U)
     {
         m_fault = static_cast<PT100Fault>(rawFault);
-
         m_sensor.clearFault();
 
-        return Core::Result<float>::Fail(
-            Core::ErrorCode::SensorFault);
+        return Core::Status::SensorError;
     }
 
-    return Core::Result<float>::Ok(
-        temperature);
-}
+    m_fault = PT100Fault::None;
+    outTemperatureC = temperature;
 
-//=============================================================================
+    return Core::Status::Ok;
+}
 
 bool PT100::HasFault() const
 {
     return IsFaultPresent(m_fault);
 }
 
-//=============================================================================
-
 PT100Fault PT100::GetFault() const
 {
     return m_fault;
 }
-
-//=============================================================================
 
 } // namespace HAL

@@ -5,15 +5,19 @@
  * @file SpeedSensor.hpp
  * @brief Драйвер индуктивного датчика оборотов.
  *
- * Использует аппаратное прерывание ESP32.
- * ISR только считает импульсы.
- * Расчёт RPM выполняется методом Update().
+ * Скорость вычисляется по ПЕРИОДУ между импульсами (микросекунды),
+ * а не подсчётом импульсов в окне: при 1 имп/об это даёт точность
+ * в единицы об/мин вместо шага в сотни об/мин.
+ *
+ * ISR только фиксирует время импульса; расчёт — в Update().
+ * Класс рассчитан на один экземпляр (статические данные ISR).
  * ============================================================================
  */
 
+#include <Arduino.h>
 #include <cstdint>
 
-#include "core/Result.hpp"
+#include "core/Status.hpp"
 
 namespace HAL
 {
@@ -22,52 +26,52 @@ class SpeedSensor
 {
 public:
 
-    SpeedSensor();
+    SpeedSensor() = default;
+
+    SpeedSensor(const SpeedSensor&) = delete;
+    SpeedSensor& operator=(const SpeedSensor&) = delete;
 
     /**
-     * @brief Инициализация датчика.
+     * @brief Инициализация и подключение прерывания.
+     * @param pin Входной GPIO (внешняя подтяжка обязательна для GPIO 34..39).
+     * @param pulsesPerRevolution Импульсов на оборот.
+     * @param minPulseIntervalUs Более частые импульсы отбрасываются (дребезг).
+     * @param noSignalTimeoutMs Нет импульсов дольше этого времени -> RPM = 0.
      */
-    Core::Result<void> Initialize();
+    Core::Status Initialize(uint8_t pin,
+                            uint16_t pulsesPerRevolution,
+                            uint32_t minPulseIntervalUs,
+                            uint32_t noSignalTimeoutMs);
 
-    /**
-     * @brief Сброс накопленных данных.
-     */
-    void Reset();
-
-    /**
-     * @brief Обновление расчёта скорости.
-     *
-     * Должен вызываться периодически из задачи FreeRTOS.
-     */
+    /// Пересчёт скорости; вызывать периодически из задачи.
     void Update();
 
-    /**
-     * @brief Получить последнюю рассчитанную скорость.
-     */
-    float GetRPM() const;
+    /// Последняя рассчитанная скорость, об/мин (0 — нет сигнала).
+    float GetRpm() const;
 
-    /**
-     * @brief Получить количество зарегистрированных импульсов.
-     */
+    /// Приходили ли импульсы за последний noSignalTimeoutMs.
+    bool HasSignal() const;
+
+    /// Всего импульсов с момента запуска.
     uint32_t GetPulseCount() const;
 
 private:
 
     static void IRAM_ATTR InterruptHandler();
 
-private:
+    /// Данные, разделяемые с ISR (под спинлоком s_mux).
+    static portMUX_TYPE s_mux;
+    static volatile uint32_t s_lastPulseUs;
+    static volatile uint32_t s_periodUs;
+    static volatile uint32_t s_pulseCount;
+    static uint32_t s_minIntervalUs;
 
-    /// Общий счётчик импульсов (из ISR)
-    static volatile uint32_t m_pulseCounter;
+    uint16_t m_pulsesPerRevolution = 1;
+    uint32_t m_noSignalTimeoutUs = 2000000;
 
-    /// Значение счётчика при предыдущем расчёте
-    uint32_t m_lastCounter;
-
-    /// Время предыдущего расчёта (millis)
-    uint32_t m_lastUpdate;
-
-    /// Последнее вычисленное значение RPM
-    float m_rpm;
+    float m_rpm = 0.0F;
+    bool m_hasSignal = false;
+    bool m_initialized = false;
 };
 
 } // namespace HAL

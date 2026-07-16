@@ -3,16 +3,10 @@
 /**
  * ============================================================================
  * @file Relay.hpp
- * @brief Драйвер релейного выхода
+ * @brief Драйвер релейного выхода (канал модуля с оптоизоляцией).
  *
- * Управляет одним аппаратным реле через HAL::GPIO.
- *
- * Особенности:
- *  - хранит собственное состояние;
- *  - не зависит от MotorManager;
- *  - не зависит от RuntimeDatabase;
- *  - не знает о SCADA/MES.
- *
+ * Поддерживает модули с активным высоким и активным низким уровнем.
+ * Ничего не знает о двигателе, RuntimeDatabase и SCADA/MES.
  * ============================================================================
  */
 
@@ -25,44 +19,29 @@ class Relay
 {
 public:
 
-    Relay();
+    Relay() = default;
 
     /**
-     * @brief Инициализация реле
+     * @brief Инициализация: пин настраивается выходом, реле выключается.
+     * @param pin GPIO, управляющий каналом модуля.
+     * @param activeLevelHigh true — реле включается высоким уровнем.
      */
-    bool Initialize();
+    bool Initialize(uint8_t pin, bool activeLevelHigh);
 
-    /**
-     * @brief Включить реле
-     */
     void On();
 
-    /**
-     * @brief Выключить реле
-     */
     void Off();
 
-    /**
-     * @brief Установить состояние
-     *
-     * true  -> On()
-     * false -> Off()
-     */
-    void Set(bool state);
+    void Set(bool on);
 
-    /**
-     * @brief Инвертировать состояние
-     */
-    void Toggle();
-
-    /**
-     * @brief Получить последнее установленное состояние
-     */
     bool IsOn() const;
 
 private:
 
-    bool m_state;
+    uint8_t m_pin = 0;
+    bool m_activeLevelHigh = true;
+    bool m_state = false;
+    bool m_initialized = false;
 };
 
-}   // namespace HAL
+} // namespace HAL

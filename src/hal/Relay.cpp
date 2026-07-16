@@ -1,62 +1,51 @@
 #include "hal/Relay.hpp"
 
-#include "config/Board.hpp"
 #include "hal/GPIO.hpp"
 
 namespace HAL
 {
 
-//=============================================================================
-// Constructor
-//=============================================================================
-
-Relay::Relay() :
-    m_state(false)
+bool Relay::Initialize(uint8_t pin, bool activeLevelHigh)
 {
-}
+    m_pin = pin;
+    m_activeLevelHigh = activeLevelHigh;
 
-//=============================================================================
-// Initialize
-//=============================================================================
+    GPIO::Configure(m_pin, PinMode::Output);
 
-bool Relay::Initialize()
-{
-    GPIO::Configure(Board::GPIO::Relay, PinMode::Output);
+    m_initialized = true;
 
     Off();
 
     return true;
 }
 
-//=============================================================================
-// On
-//=============================================================================
-
 void Relay::On()
 {
-    GPIO::Write(Board::GPIO::Relay, PinState::High);
+    if (!m_initialized)
+    {
+        return;
+    }
+
+    GPIO::Write(m_pin, m_activeLevelHigh ? PinState::High : PinState::Low);
 
     m_state = true;
 }
 
-//=============================================================================
-// Off
-//=============================================================================
-
 void Relay::Off()
 {
-    GPIO::Write(Board::GPIO::Relay, PinState::Low);
+    if (!m_initialized)
+    {
+        return;
+    }
+
+    GPIO::Write(m_pin, m_activeLevelHigh ? PinState::Low : PinState::High);
 
     m_state = false;
 }
 
-//=============================================================================
-// Set
-//=============================================================================
-
-void Relay::Set(bool state)
+void Relay::Set(bool on)
 {
-    if (state)
+    if (on)
     {
         On();
     }
@@ -66,22 +55,9 @@ void Relay::Set(bool state)
     }
 }
 
-//=============================================================================
-// Toggle
-//=============================================================================
-
-void Relay::Toggle()
-{
-    Set(!m_state);
-}
-
-//=============================================================================
-// IsOn
-//=============================================================================
-
 bool Relay::IsOn() const
 {
     return m_state;
 }
 
-}   // namespace HAL
+} // namespace HAL

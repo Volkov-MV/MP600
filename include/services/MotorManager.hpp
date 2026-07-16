@@ -1,25 +1,48 @@
 #pragma once
 
-#include "core/Status.hpp"
+/**
+ * ============================================================================
+ * @file MotorManager.hpp
+ * @brief Конечный автомат управления двигателем.
+ *
+ * Состояния: Init -> Ready -> Starting -> Running -> Stopping -> Ready,
+ * из любого рабочего состояния -> Fault (аварийный стоп).
+ *
+ * Приоритеты в каждом цикле:
+ *  1) аварийная остановка по битам Runtime::Alarm::TripMask;
+ *  2) команды MES (Start / Stop / ResetFault);
+ *  3) таймауты переходов (разгон, выбег).
+ * ============================================================================
+ */
 
-class RelayDriver;
-class RuntimeDatabase;
+#include <cstdint>
+
+#include "hal/Relay.hpp"
+#include "runtime/RuntimeDatabase.hpp"
+#include "services/Logger.hpp"
 
 class MotorManager
 {
 public:
 
-    Core::Status Process(RuntimeDatabase& runtime, RelayDriver& relay);
+    MotorManager(Runtime::RuntimeDatabase& runtime, Logger& logger);
+
+    MotorManager(const MotorManager&) = delete;
+    MotorManager& operator=(const MotorManager&) = delete;
+
+    /// Один цикл автомата. Вызывать из MonitorTask после AlarmManager.
+    void Process(HAL::Relay& relay);
 
 private:
 
-    Core::Status HandleCommand(uint16_t command, RuntimeDatabase& runtime, RelayDriver& relay);
+    void HandleCommand(uint16_t command, Runtime::MotorState& state, HAL::Relay& relay);
 
-    Core::Status StartMotor(RuntimeDatabase& runtime, RelayDriver& relay);
+    void TryStart(Runtime::MotorState& state, HAL::Relay& relay);
 
-    Core::Status StopMotor(RuntimeDatabase& runtime, RelayDriver& relay);
+    void EnterState(Runtime::MotorState& state, Runtime::MotorState next);
 
-    Core::Status ResetFault(RuntimeDatabase& runtime, RelayDriver& relay);
+    Runtime::RuntimeDatabase& m_runtime;
+    Logger& m_logger;
 
-    uint32_t stateEnteredMs_ = 0;
+    uint32_t m_stateEnteredMs = 0;
 };

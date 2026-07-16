@@ -1,113 +1,94 @@
 #include "network/EthernetManager.hpp"
 
 #include <ETH.h>
-#include <WiFi.h>
 
+#include "config/Board.hpp"
 #include "config/Config.hpp"
-#include "runtime/RuntimeDatabase.hpp"
-#include "services/Logger.hpp"
+
+EthernetManager::EthernetManager(Runtime::RuntimeDatabase& runtime, Logger& logger) :
+    m_runtime(runtime),
+    m_logger(logger)
+{
+}
 
 Core::Status EthernetManager::Initialize()
 {
-    connected_ = false;
-    ipAddress_[0] = '\0';
+    Logger* logger = &m_logger;
 
-    if (Config::Development::EnableSimulation)
+    WiFi.onEvent([logger](arduino_event_id_t event, arduino_event_info_t /*info*/)
     {
-        connected_ = true;
-        snprintf(ipAddress_, sizeof(ipAddress_), "%u.%u.%u.%u",
-                 Config::Network::IpOctet0,
-                 Config::Network::IpOctet1,
-                 Config::Network::IpOctet2,
-                 Config::Network::IpOctet3);
-        RuntimeDatabase::Instance().Network().ethernetUp = true;
-        Logger::Info("EthernetManager: simulation mode");
-        return Core::Status::Ok;
-    }
-
-    WiFi.onEvent([](WiFiEvent_t event) {
         switch (event)
         {
-        case ARDUINO_EVENT_ETH_START:
-            ETH.setHostname("edge101-motor");
-            break;
-        case ARDUINO_EVENT_ETH_CONNECTED:
-            Logger::Info("EthernetManager: link up");
-            break;
-        case ARDUINO_EVENT_ETH_GOT_IP:
-            Logger::Info("EthernetManager: IP acquired");
-            break;
-        default:
-            break;
+            case ARDUINO_EVENT_ETH_START:
+                ETH.setHostname(Config::Network::Hostname);
+                break;
+
+            case ARDUINO_EVENT_ETH_CONNECTED:
+                logger->Info(Logger::Source::Network, "ethernet link up");
+                break;
+
+            case ARDUINO_EVENT_ETH_GOT_IP:
+                logger->Info(Logger::Source::Network, "ip: %s",
+                             ETH.localIP().toString().c_str());
+                break;
+
+            case ARDUINO_EVENT_ETH_DISCONNECTED:
+                logger->Warning(Logger::Source::Network, "ethernet link down");
+                break;
+
+            default:
+                break;
         }
     });
 
-    if (!ETH.begin())
+    // Параметры PHY IP101 платы EDGE101: адрес 1, reset на GPIO2,
+    // MDC=4, MDIO=13, тактирование 50 МГц от PHY на GPIO0.
+    if (!ETH.begin(Board::Ethernet::PhyAddr,
+                   Board::Ethernet::PowerPin,
+                   Board::Ethernet::MdcPin,
+                   Board::Ethernet::MdioPin,
+                   ETH_PHY_IP101,
+                   ETH_CLOCK_GPIO0_IN))
     {
-        Logger::Error("EthernetManager: ETH.begin failed");
+        m_logger.Error(Logger::Source::Network, "ETH.begin failed");
         return Core::Status::NetworkError;
     }
 
     if (!Config::Network::UseDhcp)
     {
-        const IPAddress ip(Config::Network::IpOctet0,
-                           Config::Network::IpOctet1,
-                           Config::Network::IpOctet2,
-                           Config::Network::IpOctet3);
-        const IPAddress gateway(Config::Network::IpOctet0,
-                                Config::Network::IpOctet1,
-                                Config::Network::IpOctet2,
-                                Config::Network::GatewayOctet3);
-        const IPAddress subnet(255, 255, 255, Config::Network::SubnetOctet3);
+        const IPAddress ip(Config::Network::Ip[0], Config::Network::Ip[1],
+                           Config::Network::Ip[2], Config::Network::Ip[3]);
+        const IPAddress gateway(Config::Network::Gateway[0], Config::Network::Gateway[1],
+                                Config::Network::Gateway[2], Config::Network::Gateway[3]);
+        const IPAddress subnet(Config::Network::Subnet[0], Config::Network::Subnet[1],
+                               Config::Network::Subnet[2], Config::Network::Subnet[3]);
 
         if (!ETH.config(ip, gateway, subnet))
         {
-            Logger::Error("EthernetManager: static IP config failed");
+            m_logger.Error(Logger::Source::Network, "static ip config failed");
             return Core::Status::NetworkError;
         }
     }
 
-    const uint32_t startMs = millis();
-    while (!ETH.linkUp() && (millis() - startMs) < 5000U)
-    {
-        delay(100);
-    }
+    m_started = true;
 
-    if (!ETH.linkUp())
-    {
-        Logger::Error("EthernetManager: link timeout");
-        return Core::Status::NetworkError;
-    }
-
-    snprintf(ipAddress_, sizeof(ipAddress_), "%s", ETH.localIP().toString().c_str());
-    connected_ = true;
-    RuntimeDatabase::Instance().Network().ethernetUp = true;
+    m_logger.Info(Logger::Source::Network, "ethernet started (%s)",
+                  Config::Network::UseDhcp ? "dhcp" : "static ip");
 
     return Core::Status::Ok;
 }
 
 void EthernetManager::Process()
 {
-    if (Config::Development::EnableSimulation)
+    if (!m_started)
     {
         return;
     }
 
-    connected_ = ETH.linkUp();
-    RuntimeDatabase::Instance().Network().ethernetUp = connected_;
-
-    if (connected_)
-    {
-        snprintf(ipAddress_, sizeof(ipAddress_), "%s", ETH.localIP().toString().c_str());
-    }
+    m_linkUp = ETH.linkUp();
 }
 
 bool EthernetManager::IsConnected() const
 {
-    return connected_;
-}
-
-const char* EthernetManager::LocalIp() const
-{
-    return ipAddress_;
+    return m_linkUp;
 }

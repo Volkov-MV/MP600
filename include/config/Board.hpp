@@ -3,109 +3,136 @@
 /**
  * ============================================================================
  * @file Board.hpp
- * @brief Аппаратная конфигурация контроллера DFRobot EDGE101
+ * @brief Аппаратная конфигурация контроллера DFRobot EDGE101 (DFR0886).
  *
  * Единственное место проекта, где разрешено использовать номера GPIO.
  *
- * После фиксации этого файла запрещается использовать номера GPIO
- * в остальных модулях проекта.
+ * Источник: docs/DFR0886_edge101-esp32_schematics_1.0.pdf (V1.0, 2023-04-28).
  *
+ * Занято платой (использовать НЕЛЬЗЯ):
+ *   GPIO 0, 2, 4, 13, 19, 21, 22, 25, 26, 27 — Ethernet PHY IP101 (RMII);
+ *   GPIO 16, 17, 36                          — RS485 (DE, TX, RX);
+ *   GPIO 32, 35                              — CAN (TX, RX);
+ *   GPIO 18, 23                              — I2C (бортовой RTC PCF8563).
+ *
+ * Выведено на клеммы: GPIO 5, 12, 14, 15, 18, 23, 33 (выходы),
+ *                     GPIO 34, 37, 38, 39 (только входы).
+ *
+ * Особенности:
+ *   - GPIO 34..39 не имеют внутренних подтяжек — нужна внешняя;
+ *   - GPIO 12 (MOSI) — страппинг-пин: внешние устройства не должны
+ *     подтягивать его к 3V3 в момент загрузки;
+ *   - SPI-шина (5/12/14/39) общая со слотом microSD: при использовании
+ *     MAX31865 карта microSD должна быть извлечена.
  * ============================================================================
  */
 
-#include <Arduino.h>
 #include <cstdint>
 
 namespace Board
 {
 
 //=============================================================================
-// Общая информация
+// Информация о плате и прошивке
 //=============================================================================
 
 namespace Info
 {
-    constexpr char Name[] = "EDGE101";
-    constexpr char Firmware[] = "MotorRuntime";
+    inline constexpr char Name[]     = "EDGE101";
+    inline constexpr char Firmware[] = "MP600 Motor Controller";
 
-    constexpr uint16_t FirmwareMajor = 1;
-    constexpr uint16_t FirmwareMinor = 0;
-    constexpr uint16_t FirmwareBuild = 0;
+    inline constexpr uint16_t FirmwareMajor = 1;
+    inline constexpr uint16_t FirmwareMinor = 0;
+    inline constexpr uint16_t FirmwarePatch = 0;
 }
 
 //=============================================================================
-// GPIO
+// SPI (клеммы SCK / SDO / SDI, шина общая с microSD)
 //=============================================================================
 
-namespace GPIO
+namespace Spi
 {
-    // Управление контактором двигателя
-    constexpr uint8_t Relay = 22;
-
-    // Индуктивный датчик оборотов
-    // (подключаем к свободному входу платы)
-    constexpr uint8_t SpeedSensor = 34;
-
-    // MAX31865
-    constexpr uint8_t Pt100CS = 5;
+    inline constexpr uint8_t Sck  = 14;
+    inline constexpr uint8_t Mosi = 12; // SDO платы -> SDI датчика
+    inline constexpr uint8_t Miso = 39; // SDI платы (только вход)
 }
 
 //=============================================================================
-// SPI (EDGE101)
+// PT100 / MAX31865
 //=============================================================================
 
-namespace SPI
+namespace Pt100
 {
-    constexpr uint8_t MOSI = 12;
-    constexpr uint8_t MISO = 39;
-    constexpr uint8_t SCK  = 14;
+    inline constexpr uint8_t Cs = 5; // клемма CS0
+
+    /// Номинал опорного резистора модуля MAX31865 (430 Ом для PT100-плат).
+    inline constexpr float Rref = 430.0F;
+
+    /// Номинальное сопротивление датчика при 0 °C.
+    inline constexpr float Rnominal = 100.0F;
+
+    /// Число проводов подключения датчика: 2, 3 или 4.
+    /// Проверить по фактической схеме подключения PT100!
+    inline constexpr uint8_t Wires = 2;
 }
 
 //=============================================================================
-// PT100
+// Индуктивный датчик оборотов
 //=============================================================================
 
-namespace PT100
+namespace SpeedSensor
 {
-    constexpr float Rref = 430.0f;
-    constexpr float Rnominal = 100.0f;
+    /// GPIO34: только вход, БЕЗ внутренней подтяжки.
+    /// Датчик NPN (открытый коллектор) + внешняя подтяжка 4.7..10 кОм к 3V3.
+    inline constexpr uint8_t Signal = 34;
 }
 
 //=============================================================================
-// Speed Sensor
+// Релейный выход (главный контактор двигателя)
 //=============================================================================
 
-namespace Speed
+namespace Relay
 {
-    constexpr uint16_t PulsesPerRevolution = 1;
+    inline constexpr uint8_t MotorContactor = 33;
+
+    /// Уровень, ВКЛЮЧАЮЩИЙ реле.
+    /// true  — реле включается высоким уровнем;
+    /// false — модуль с оптоизоляцией, активный низкий уровень.
+    /// ОБЯЗАТЕЛЬНО проверить на реальном модуле перед вводом в работу:
+    /// неверная полярность включит двигатель при подаче питания!
+    inline constexpr bool ActiveLevelHigh = true;
 }
 
 //=============================================================================
-// Network
+// Светодиод состояния
 //=============================================================================
 
-namespace Network
+namespace Led
 {
-    constexpr uint16_t ModbusTCPPort = 502;
+    inline constexpr uint8_t Status = 15;
 }
 
 //=============================================================================
-// Timing
+// I2C (зарезервировано: бортовой RTC PCF8563, расширитель реле PCF8574)
 //=============================================================================
 
-namespace Timing
+namespace I2c
 {
-    constexpr uint32_t TemperatureTask = 500;
-
-    constexpr uint32_t SpeedTask = 1000;
-
-    constexpr uint32_t ModbusTask = 10;
-
-    constexpr uint32_t LoggerTask = 1000;
-
-    constexpr uint32_t DiagnosticsTask = 1000;
-
-    constexpr uint32_t OTATask = 10000;
+    inline constexpr uint8_t Sda = 18;
+    inline constexpr uint8_t Scl = 23;
 }
 
-}   // namespace Board
+//=============================================================================
+// Ethernet (бортовой PHY IP101, RMII)
+//=============================================================================
+
+namespace Ethernet
+{
+    inline constexpr uint8_t PhyAddr  = 1;
+    inline constexpr int     PowerPin = 2;  // RST_N PHY
+    inline constexpr int     MdcPin   = 4;
+    inline constexpr int     MdioPin  = 13;
+    // Тактирование: 50 МГц от PHY на GPIO0 (ETH_CLOCK_GPIO0_IN).
+}
+
+} // namespace Board

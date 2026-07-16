@@ -1,51 +1,107 @@
 #pragma once
 
+/**
+ * ============================================================================
+ * @file ModbusTcpServer.hpp
+ * @brief Сервер Modbus TCP для SCADA и MES.
+ *
+ * Особенности:
+ *  - до Config::Network::ModbusMaxClients постоянных подключений
+ *    (SCADA и MES работают одновременно, соединения не разрываются);
+ *  - неблокирующий приём: кадры собираются по длине из заголовка MBAP;
+ *  - проверка целостности кадров (protocol id, длины, байт-каунт FC16);
+ *  - проверка диапазонов записываемых значений (docs/ModbusMap.md);
+ *  - поддерживаются функции FC3, FC4, FC6, FC16.
+ * ============================================================================
+ */
+
+#include <WiFi.h>
 #include <cstdint>
 
+#include "config/Config.hpp"
 #include "core/Status.hpp"
 #include "network/ModbusRegisters.hpp"
+#include "runtime/RuntimeDatabase.hpp"
+#include "services/Logger.hpp"
 
 class ModbusTcpServer
 {
 public:
 
+    ModbusTcpServer(Runtime::RuntimeDatabase& runtime, Logger& logger);
+
+    ModbusTcpServer(const ModbusTcpServer&) = delete;
+    ModbusTcpServer& operator=(const ModbusTcpServer&) = delete;
+
     Core::Status Initialize();
 
+    /// Обслуживание клиентов. Вызывать из ModbusTask (период ~20 мс).
     void Process();
 
-    void SyncFromRuntime();
-
-    void SyncToRuntime();
-
-    uint16_t ReadInputRegister(uint16_t address) const;
-
-    uint16_t ReadHoldingRegister(uint16_t address) const;
-
-    void WriteHoldingRegister(uint16_t address, uint16_t value);
+    bool IsListening() const;
 
 private:
 
-    Core::Status HandleClient();
+    /// MBAP (7 байт) + PDU (до 253 байт) с запасом.
+    static constexpr uint16_t BufferSize = 300;
 
-    Core::Status ProcessRequest(const uint8_t* request, uint16_t requestLength, uint8_t* response, uint16_t& responseLength);
+    struct ClientSlot
+    {
+        WiFiClient client;
+        uint8_t rx[BufferSize];
+        uint16_t have = 0;
+        uint32_t lastActivityMs = 0;
+    };
 
-    Core::Status ReadRegisters(uint8_t functionCode,
-                               uint16_t startAddress,
-                               uint16_t quantity,
-                               uint8_t* response,
-                               uint16_t& responseLength) const;
+    /// Изменения, накапливаемые за время обработки одного кадра.
+    struct WriteContext
+    {
+        Runtime::SettingsData settings;
+        bool settingsChanged = false;
+    };
 
-    Core::Status WriteSingleRegister(uint16_t address, uint16_t value, uint8_t* response, uint16_t& responseLength);
+    void AcceptNewClients();
 
-    Core::Status WriteMultipleRegisters(uint16_t startAddress,
-                                        uint16_t quantity,
-                                        const uint8_t* data,
-                                        uint8_t* response,
-                                        uint16_t& responseLength);
+    void ServiceClient(ClientSlot& slot);
 
-    bool initialized_ = false;
+    void CloseSlot(ClientSlot& slot);
 
-    uint16_t inputRegisters_[ModbusRegisters::InputRegisterCount];
+    /// Обработка полного кадра (MBAP+PDU). Возвращает длину ответа (0 — нет).
+    uint16_t ProcessFrame(const uint8_t* frame, uint16_t frameLength, uint8_t* response);
 
-    uint16_t holdingRegisters_[ModbusRegisters::HoldingRegisterCount];
+    uint16_t HandleReadRegisters(const uint8_t* frame, uint16_t pduLength, uint8_t* response);
+
+    uint16_t HandleWriteSingle(const uint8_t* frame, uint16_t pduLength, uint8_t* response);
+
+    uint16_t HandleWriteMultiple(const uint8_t* frame, uint16_t pduLength, uint8_t* response);
+
+    static uint16_t BuildException(const uint8_t* frame,
+                                   uint8_t functionCode,
+                                   uint8_t exceptionCode,
+                                   uint8_t* response);
+
+    static void WriteMbapHeader(const uint8_t* frame, uint16_t pduLength, uint8_t* response);
+
+    /// Проверка адреса и значения. true — можно писать, иначе exception code.
+    bool ValidateWrite(uint16_t address, uint16_t value, uint8_t& exceptionCode) const;
+
+    void ApplyWrite(uint16_t address, uint16_t value, WriteContext& context);
+
+    /// Публикация снимка RuntimeDatabase в регистры.
+    void SyncFromRuntime();
+
+    Runtime::RuntimeDatabase& m_runtime;
+    Logger& m_logger;
+
+    WiFiServer m_server;
+
+    ClientSlot m_slots[Config::Network::ModbusMaxClients];
+
+    uint16_t m_inputRegisters[ModbusRegisters::InputRegisterCount] = {};
+    uint16_t m_holdingRegisters[ModbusRegisters::HoldingRegisterCount] = {};
+
+    uint16_t m_mesTaskIdLow = 0;
+    uint16_t m_mesTaskIdHigh = 0;
+
+    bool m_listening = false;
 };

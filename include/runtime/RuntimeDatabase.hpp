@@ -1,22 +1,20 @@
 #pragma once
 
 /**
+ * ============================================================================
  * @file RuntimeDatabase.hpp
- * @brief Центральная Runtime Database проекта.
+ * @brief Центральное потокобезопасное хранилище данных.
  *
- * Все задачи FreeRTOS работают только через этот класс.
+ * Все задачи FreeRTOS обмениваются данными только через этот класс.
+ * Каждый метод захватывает внутренний мьютекс и работает с копиями —
+ * ссылки на внутреннее состояние наружу не выдаются.
+ * ============================================================================
  */
 
-#include <Arduino.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 
-#include "runtime/MotorData.hpp"
-#include "runtime/SystemData.hpp"
-#include "runtime/SettingsData.hpp"
-#include "runtime/DiagnosticsData.hpp"
-#include "runtime/StatisticsData.hpp"
-#include "runtime/NetworkData.hpp"
+#include "runtime/RuntimeData.hpp"
 
 namespace Runtime
 {
@@ -25,20 +23,27 @@ class RuntimeDatabase
 {
 public:
 
-    RuntimeDatabase();
+    RuntimeDatabase() = default;
 
+    RuntimeDatabase(const RuntimeDatabase&) = delete;
+    RuntimeDatabase& operator=(const RuntimeDatabase&) = delete;
+
+    /// Создаёт мьютекс. Обязателен до первого обращения.
     bool Initialize();
 
     //--------------------------------------------------
-    // Motor
+    // Телеметрия двигателя (пишет MonitorTask)
     //--------------------------------------------------
+
+    void SetTelemetry(float temperatureC, bool temperatureValid,
+                      float rpm, bool rpmValid);
 
     MotorData GetMotor();
 
-    void SetMotor(const MotorData& data);
+    void SetMotorState(MotorState state);
 
     //--------------------------------------------------
-    // Settings
+    // Уставки
     //--------------------------------------------------
 
     SettingsData GetSettings();
@@ -46,52 +51,77 @@ public:
     void SetSettings(const SettingsData& data);
 
     //--------------------------------------------------
-    // System
+    // Система
     //--------------------------------------------------
 
     SystemData GetSystem();
 
-    void SetSystem(const SystemData& data);
+    void SetInitResult(uint16_t errorFlags, bool completed);
+
+    void SetUptime(uint32_t seconds);
+
+    void SetNetworkStatus(bool ethernetUp, bool modbusUp);
+
+    void SetMesTaskId(uint32_t id);
 
     //--------------------------------------------------
-    // Network
+    // Аварии (флаги защёлкиваются до подтверждения)
     //--------------------------------------------------
 
-    NetworkData GetNetwork();
+    uint16_t GetAlarmFlags();
 
-    void SetNetwork(const NetworkData& data);
+    /// Взводит биты mask (OR). Активная авария взводится каждый цикл заново.
+    void RaiseAlarms(uint16_t mask);
 
-    //--------------------------------------------------
-    // Diagnostics
-    //--------------------------------------------------
-
-    DiagnosticsData GetDiagnostics();
-
-    void SetDiagnostics(const DiagnosticsData& data);
+    /// Снимает биты mask (подтверждение оператором/MES).
+    void AcknowledgeAlarms(uint16_t mask);
 
     //--------------------------------------------------
-    // Statistics
+    // Почтовый ящик команд (Modbus -> MotorManager)
+    //--------------------------------------------------
+
+    /// Кладёт команду; предыдущая необработанная перезаписывается.
+    void PostCommand(uint16_t command);
+
+    /// Возвращает команду и очищает ящик (Command::None, если пусто).
+    uint16_t FetchCommand();
+
+    //--------------------------------------------------
+    // Статистика
     //--------------------------------------------------
 
     StatisticsData GetStatistics();
 
     void SetStatistics(const StatisticsData& data);
 
+    void NoteMotorStart();
+
+    void AddMotorRunSeconds(uint32_t seconds);
+
+    void NoteAlarms(uint32_t count);
+
+    void NoteEmergencyStop();
+
+    //--------------------------------------------------
+    // Согласованный снимок всего состояния
+    //--------------------------------------------------
+
+    Snapshot GetSnapshot();
+
 private:
 
-    SemaphoreHandle_t m_mutex;
+    void Lock();
+    void Unlock();
 
-    MotorData m_motor;
+    SemaphoreHandle_t m_mutex = nullptr;
 
-    SettingsData m_settings;
-
-    SystemData m_system;
-
-    NetworkData m_network;
-
-    DiagnosticsData m_diagnostics;
-
+    MotorData      m_motor;
+    SettingsData   m_settings;
+    SystemData     m_system;
     StatisticsData m_statistics;
+
+    uint16_t m_alarmFlags = 0;
+    uint16_t m_pendingCommand = Command::None;
 };
 
 } // namespace Runtime

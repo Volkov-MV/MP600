@@ -5,19 +5,15 @@
  * @file Watchdog.hpp
  * @brief Обёртка над ESP32 Task Watchdog Timer (TWDT).
  *
- * Назначение:
- *  - инициализация TWDT;
- *  - регистрация текущей задачи;
- *  - периодический сброс таймера;
- *  - удаление задачи из контроля.
- *
- * HAL ничего не знает о Services, RuntimeDatabase и MotorManager.
+ * Каждая контролируемая задача регистрируется (AddCurrentTask)
+ * и обязана периодически вызывать Feed(). Зависание любой из них
+ * приводит к перезагрузке контроллера.
  * ============================================================================
  */
 
 #include <cstdint>
 
-#include "core/Result.hpp"
+#include "core/Status.hpp"
 
 namespace HAL
 {
@@ -26,37 +22,28 @@ class Watchdog
 {
 public:
 
-    Watchdog();
+    Watchdog() = default;
 
     /**
-     * @brief Инициализация Task Watchdog.
+     * @brief Инициализация TWDT.
      * @param timeoutSeconds Таймаут в секундах.
      */
-    Core::Result<void> Initialize(uint32_t timeoutSeconds);
+    Core::Status Initialize(uint32_t timeoutSeconds);
 
-    /**
-     * @brief Добавить текущую FreeRTOS-задачу под контроль.
-     */
-    Core::Result<void> AddCurrentTask();
+    /// Добавить текущую задачу FreeRTOS под контроль.
+    Core::Status AddCurrentTask();
 
-    /**
-     * @brief Сбросить таймер текущей задачи.
-     */
-    Core::Result<void> Feed();
+    /// Сбросить таймер текущей задачи.
+    Core::Status Feed();
 
-    /**
-     * @brief Удалить текущую задачу из контроля.
-     */
-    Core::Result<void> RemoveCurrentTask();
+    /// Убрать текущую задачу из-под контроля.
+    Core::Status RemoveCurrentTask();
 
-    /**
-     * @brief Инициализирован ли модуль.
-     */
     bool IsInitialized() const;
 
 private:
 
-    bool m_initialized;
+    bool m_initialized = false;
 };
 
 } // namespace HAL
